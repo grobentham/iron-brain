@@ -53,6 +53,14 @@ jobs:
           fi
           end=$(( $(date +%s) + 5*3600 )); last_desk=0; last_hist=0; orb_day=
           while [ "$(date +%s)" -lt "$end" ]; do
+            # the mind's daily cycle: start it when its last run is over 22 hours old (checked every 30 minutes)
+            if [ $(( $(date +%s) - ${last_mind_check:-0} )) -ge 1800 ]; then
+              last_mind_check=$(date +%s)
+              lastmind=$(gh run list -R "$REPO" --workflow mind.yml --limit 1 --json createdAt --jq '.[0].createdAt // "2000-01-01T00:00:00Z"' 2>/dev/null || echo "")
+              if [ -n "$lastmind" ] && [ $(( $(date +%s) - $(date -u -d "$lastmind" +%s) )) -ge 79200 ]; then
+                gh workflow run mind.yml -R "$REPO" --ref main && echo "$(date -u +%H:%M) mind started" || echo "mind dispatch failed"
+              fi
+            fi
             dow=$(date -u +%u); hour=$(date -u +%H); open=1
             # futures trade from Sunday 22:00/23:00 UTC to Friday 21:00/22:00 UTC
             if [ "$dow" = "6" ]; then open=0; fi

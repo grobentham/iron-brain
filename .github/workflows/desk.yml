@@ -46,6 +46,7 @@ jobs:
       - name: Page and extension syntax
         run: |
           node --check site/app.js
+          node --check site/mind.js
           node --check live-bridge/service-worker.js
           node --check live-bridge/page-bridge.js
           node -e "JSON.parse(require('fs').readFileSync('live-bridge/manifest.json','utf8'))"

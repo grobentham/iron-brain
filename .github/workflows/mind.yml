@@ -1,0 +1,71 @@
+name: Mind
+# Iron Brain's mind (engine/mind.py): once a day it reflects on the verdicts of its earlier ideas, searches the
+# internet for what moves NQ, reads and extracts claims, rewrites part of its NQ encyclopedia, invents strategies in
+# its rule language, screens them on the search period and pre-registers the best. The registration is pushed to
+# main BEFORE research.py gives those ideas their single look at the sealed two years.
+# The model is GitHub Models through this workflow's own token (models: read), free and keyless. To use Claude
+# instead, add an ANTHROPIC_API_KEY repository secret.
+# Started daily by the ticker loop (GitHub's cron is unreliable); the cron below is a backup.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "29 22 * * *"
+permissions:
+  contents: write
+  models: read
+concurrency:
+  group: mind
+  cancel-in-progress: false
+jobs:
+  think:
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: grobentham/iron-brain-engine
+          token: ${{ secrets.ENGINE_TOKEN }}
+          persist-credentials: false
+      - name: Connect the private engine and the public data branches
+        run: |
+          git remote set-url origin "https://x-access-token:${{ secrets.ENGINE_TOKEN }}@github.com/grobentham/iron-brain-engine.git"
+          git remote add pub "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet "numpy>=2,<3"
+      - name: Long history
+        run: |
+          git fetch -q --depth 1 pub +refs/heads/history-data:refs/remotes/origin/history-data
+          git worktree add -q --detach engine/cache/duka origin/history-data
+      - name: Mind tests
+        run: python engine/test_mind.py
+      - name: Think (one cycle)
+        id: mind
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python engine/mind.py
+      - name: Save memory and pre-register ideas (pushed before any sealed test)
+        run: |
+          git add engine/mind engine/ideas engine/ideas.json engine/ledger.json site/research/mind.json
+          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Mind cycle: memory, beliefs and registered ideas" || { echo "nothing new"; exit 0; }
+          for i in 1 2 3 4 5; do
+            git push -q origin HEAD:main && break
+            git fetch -q origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
+            sleep 3
+            [ "$i" = 5 ] && exit 1
+          done
+      - name: Give the new ideas their single sealed look
+        if: steps.mind.outputs.registered != '' && steps.mind.outputs.registered != '0'
+        run: python engine/research.py
+      - name: Save the verdicts
+        if: steps.mind.outputs.registered != '' && steps.mind.outputs.registered != '0'
+        run: |
+          git add engine/ideas.json engine/ledger.json site/research/ideas.json
+          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Sealed verdicts on the mind's ideas" || { echo "nothing new"; exit 0; }
+          for i in 1 2 3 4 5; do
+            git push -q origin HEAD:main && break
+            git fetch -q origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
+            sleep 3
+          done
