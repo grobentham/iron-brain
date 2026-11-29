@@ -40,6 +40,11 @@ jobs:
           git worktree add -q --detach engine/cache/duka origin/history-data
       - name: Mind tests
         run: python engine/test_mind.py
+      - name: Probe the model service
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python engine/mind_llm.py
       - name: Think (one cycle)
         id: mind
         env:
