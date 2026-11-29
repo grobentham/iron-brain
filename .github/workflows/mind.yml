@@ -3,8 +3,9 @@ name: Mind
 # internet for what moves NQ, reads and extracts claims, rewrites part of its NQ encyclopedia, invents strategies in
 # its rule language, screens them on the search period and pre-registers the best. The registration is pushed to
 # main BEFORE research.py gives those ideas their single look at the sealed two years.
-# The model is GitHub Models through this workflow's own token (models: read), free and keyless. To use Claude
-# instead, add an ANTHROPIC_API_KEY repository secret.
+# The model: add an ANTHROPIC_API_KEY repository secret (Claude), or LLM_API_KEY + LLM_API_URL secrets and an
+# IRON_BRAIN_MODEL variable for any OpenAI-compatible service. Without one the mind still explores and records the
+# findings stated in abstracts, but can't reflect, write or invent. (GitHub Models was retired on 30 July 2026.)
 # Started daily by the ticker loop (GitHub's cron is unreliable); the cron below is a backup.
 on:
   workflow_dispatch:
@@ -12,7 +13,6 @@ on:
     - cron: "29 22 * * *"
 permissions:
   contents: write
-  models: read
 concurrency:
   group: mind
   cancel-in-progress: false
@@ -40,16 +40,14 @@ jobs:
           git worktree add -q --detach engine/cache/duka origin/history-data
       - name: Mind tests
         run: python engine/test_mind.py
-      - name: Probe the model service
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python engine/mind_llm.py
       - name: Think (one cycle)
         id: mind
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_URL: ${{ secrets.LLM_API_URL }}
+          IRON_BRAIN_MODEL: ${{ vars.IRON_BRAIN_MODEL }}
+          IRON_BRAIN_FAST_MODEL: ${{ vars.IRON_BRAIN_FAST_MODEL }}
         run: python engine/mind.py
       - name: Save memory and pre-register ideas (pushed before any sealed test)
         run: |
