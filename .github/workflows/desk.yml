@@ -22,6 +22,8 @@ concurrency:
 
 jobs:
   test:
+    outputs:
+      engine_sha: ${{ steps.engine-revision.outputs.sha }}
     runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +31,9 @@ jobs:
           repository: grobentham/iron-brain-engine
           token: ${{ secrets.ENGINE_TOKEN }}
           persist-credentials: false
+      - name: Record the tested engine revision
+        id: engine-revision
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Connect the private engine and the public data branches
         run: |
           git remote set-url origin "https://x-access-token:${{ secrets.ENGINE_TOKEN }}@github.com/grobentham/iron-brain-engine.git"
@@ -43,10 +48,12 @@ jobs:
           python engine/test_lab.py
           python engine/test_account.py
           python engine/test_learn_portfolio.py
+          python engine/test_nq_research.py
       - name: Page and extension syntax
         run: |
           node --check site/app.js
           node --check site/mind.js
+          node --check site/nq-research.js
           node --check live-bridge/service-worker.js
           node --check live-bridge/page-bridge.js
           node -e "JSON.parse(require('fs').readFileSync('live-bridge/manifest.json','utf8'))"
@@ -62,6 +69,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: grobentham/iron-brain-engine
+          ref: ${{ needs.test.outputs.engine_sha }}
           token: ${{ secrets.ENGINE_TOKEN }}
           persist-credentials: false
       - name: Connect the private engine and the public data branches
@@ -113,8 +121,6 @@ jobs:
           sed -i "s|href=\"styles.css\"|href=\"styles.css?v=$v\"|; s|src=\"app.js\"|src=\"app.js?v=$v\"|" site/index.html
           grep -o 'app.js?v=[a-f0-9]*' site/index.html
       - uses: actions/configure-pages@v5
-      - name: Keep strategy rules off the public site
-        run: python engine/public.py site
       - name: Load the public learning summary
         run: |
           if git fetch -q --depth 1 origin +refs/heads/learning-memory:refs/remotes/origin/learning-memory; then
@@ -124,6 +130,8 @@ jobs:
               mv "$RUNNER_TEMP/iron-brain-learning.json" site/data/learning.json
             fi
           fi
+      - name: Keep strategy rules off the public site
+        run: python engine/public.py site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
