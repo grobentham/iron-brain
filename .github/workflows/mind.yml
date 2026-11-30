@@ -2,7 +2,7 @@ name: Mind
 # Iron Brain's mind (engine/mind.py): once a day it reflects on the verdicts of its earlier ideas, searches the
 # internet for what moves NQ, reads and extracts claims, rewrites part of its NQ encyclopedia, invents strategies in
 # its rule language, screens them on the search period and pre-registers the best. The registration is pushed to
-# main BEFORE research.py gives those ideas their single look at the sealed two years.
+# main BEFORE research.py reserves and evaluates the historical screens.
 # The model: add an ANTHROPIC_API_KEY repository secret (Claude), or LLM_API_KEY + LLM_API_URL secrets and an
 # IRON_BRAIN_MODEL variable for any OpenAI-compatible service. Without one the mind still explores and records the
 # findings stated in abstracts, but can't reflect, write or invent. (GitHub Models was retired on 30 July 2026.)
@@ -14,7 +14,8 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: mind
+  group: research-ledger
+  queue: max
   cancel-in-progress: false
 jobs:
   think:
@@ -46,29 +47,70 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_API_URL: ${{ secrets.LLM_API_URL }}
+          IRON_BRAIN_LLM: ${{ vars.IRON_BRAIN_LLM }}
           IRON_BRAIN_MODEL: ${{ vars.IRON_BRAIN_MODEL }}
           IRON_BRAIN_FAST_MODEL: ${{ vars.IRON_BRAIN_FAST_MODEL }}
         run: python engine/mind.py
-      - name: Save memory and pre-register ideas (pushed before any sealed test)
+      - name: Save memory and pre-register ideas
         run: |
           git add engine/mind engine/ideas engine/ideas.json engine/ledger.json site/research/mind.json
-          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Mind cycle: memory, beliefs and registered ideas" || { echo "nothing new"; exit 0; }
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Mind cycle: memory and registered ideas"
           for i in 1 2 3 4 5; do
-            git push -q origin HEAD:main && break
-            git fetch -q origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
+            git push -q origin HEAD:main && exit 0
+            if [ "$i" = 5 ]; then break; fi
+            git fetch -q --deepen=20 origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
             sleep 3
-            [ "$i" = 5 ] && exit 1
           done
-      - name: Give the new ideas their single sealed look
-        if: steps.mind.outputs.registered != '' && steps.mind.outputs.registered != '0'
-        run: python engine/research.py
-      - name: Save the verdicts
-        if: steps.mind.outputs.registered != '' && steps.mind.outputs.registered != '0'
+          echo '::error::Failed to publish private research state after five attempts'
+          exit 1
+      - name: Reserve registered ideas
+        id: reserve
+        run: python engine/research.py --reserve "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+      - name: Publish reservations before screening
+        if: steps.reserve.outputs.reserved != '' && steps.reserve.outputs.reserved != '0'
+        run: |
+          git add engine/ideas.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Reserve historical research screens"
+          for i in 1 2 3 4 5; do
+            git push -q origin HEAD:main && exit 0
+            if [ "$i" = 5 ]; then break; fi
+            git fetch -q --deepen=20 origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
+            sleep 3
+          done
+          echo '::error::Failed to publish private research state after five attempts'
+          exit 1
+      - name: Screen the reserved ideas on historical data
+        if: steps.reserve.outputs.reserved != '' && steps.reserve.outputs.reserved != '0'
+        run: python engine/research.py --evaluate "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+      - name: Save historical verdicts
+        if: steps.reserve.outputs.reserved != '' && steps.reserve.outputs.reserved != '0'
         run: |
           git add engine/ideas.json engine/ledger.json site/research/ideas.json
-          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Sealed verdicts on the mind's ideas" || { echo "nothing new"; exit 0; }
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Historical verdicts on registered ideas"
           for i in 1 2 3 4 5; do
-            git push -q origin HEAD:main && break
-            git fetch -q origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
+            git push -q origin HEAD:main && exit 0
+            if [ "$i" = 5 ]; then break; fi
+            git fetch -q --deepen=20 origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
             sleep 3
           done
+          echo '::error::Failed to publish private research state after five attempts'
+          exit 1
+      - name: Report the Mind run mode
+        if: always() && steps.mind.outputs.model_mode != ''
+        env:
+          MODEL_MODE: ${{ steps.mind.outputs.model_mode }}
+          MODEL_REASON: ${{ steps.mind.outputs.model_reason }}
+        run: |
+          printf '### Mind run mode\n\n- Mode: %s\n- Reason: %s\n' "$MODEL_MODE" "$MODEL_REASON" >> "$GITHUB_STEP_SUMMARY"
+          case "$MODEL_REASON" in
+            model-unavailable|incomplete-configuration)
+              echo "::error::Mind finished in exploration mode because the model connection did not produce usable replies"
+              exit 1
+              ;;
+            disabled|unconfigured)
+              echo "::notice::Mind finished in exploration mode"
+              ;;
+          esac

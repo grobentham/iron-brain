@@ -9,7 +9,8 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: evolve
+  group: research-ledger
+  queue: max
   cancel-in-progress: false
 jobs:
   evolve:
@@ -35,12 +36,16 @@ jobs:
           git worktree add -q --detach engine/cache/duka origin/history-data
       - name: Evolve
         run: python engine/evolve.py
-      - name: Save to main
+      - name: Save evolution results
         run: |
           git add engine/evolved.json engine/ledger.json site/research/evolve.json
-          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Weekly evolution" || { echo "nothing new"; exit 0; }
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com commit -q -m "Weekly evolution"
           for i in 1 2 3 4 5; do
-            git push -q origin HEAD:main && break
-            git fetch -q origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
+            git push -q origin HEAD:main && exit 0
+            if [ "$i" = 5 ]; then break; fi
+            git fetch -q --deepen=20 origin main && git -c user.name=iron-brain -c user.email=iron-brain@users.noreply.github.com rebase -q origin/main || { git rebase --abort; exit 1; }
             sleep 3
           done
+          echo '::error::Failed to publish private research state after five attempts'
+          exit 1
